@@ -1,6 +1,7 @@
 """Manages scrcpy download, detection and updates from GitHub."""
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -18,7 +19,7 @@ from typing import Any, Callable, Optional
 logger = logging.getLogger(__name__)
 
 from paths import APP_DIR, SCRCPY_DIR, VERSION_FILE, IS_WINDOWS, ensure_app_dir
-from engine.adb import get_adb_gateway
+from engine.adb import get_adb_gateway, COMMON_APPS, clean_app_name
 
 GITHUB_API = "https://api.github.com/repos/Genymobile/scrcpy/releases/latest"
 
@@ -104,6 +105,63 @@ def check_latest(callback: Callable[[str, str, Optional[str]], None]) -> None:
             callback("", "", str(e))
     threading.Thread(target=run, daemon=True).start()
 
+def _verify_zip_sha256(zip_path: str, sha256_manifest: str, asset_filename: str) -> bool:
+    """Verify zip_path SHA-256 against a SHA256SUMS.txt manifest if asset_filename is listed.
+
+    Raises ValueError if the manifest contains asset_filename and the digest mismatches.
+    Returns True if verified, False if asset_filename was not present in the manifest.
+    """
+    if not sha256_manifest or not asset_filename:
+        return False
+    expected = ""
+    for line in sha256_manifest.splitlines():
+        parts = line.strip().split()
+        if len(parts) >= 2:
+            digest = parts[0].strip().lower()
+            fname = parts[-1].lstrip("*").strip()
+            if fname == asset_filename and re.fullmatch(r"[0-9a-f]{64}", digest):
+                expected = digest
+                break
+    if not expected:
+        return False
+
+    h = hashlib.sha256()
+    with open(zip_path, "rb") as f:
+        while True:
+            chunk = f.read(65536)
+            if not chunk:
+                break
+            h.update(chunk)
+    actual = h.hexdigest().lower()
+    if actual != expected:
+        raise ValueError(
+            f"Verificación de integridad SHA-256 fallida para {asset_filename} "
+            f"(esperado {expected[:12]}..., recibido {actual[:12]}...)."
+        )
+    return True
+
+
+def _safe_extract_zip(zip_path: str, dest_dir: str) -> str:
+    """Safely extract a zip archive into dest_dir, preventing Zip-Slip path traversal."""
+    dest_real = os.path.realpath(dest_dir)
+    os.makedirs(dest_real, exist_ok=True)
+    with zipfile.ZipFile(zip_path, "r") as z:
+        members = z.namelist()
+        if not members:
+            raise ValueError("El archivo ZIP descargado está vacío.")
+        for member in z.infolist():
+            target_real = os.path.realpath(os.path.join(dest_real, member.filename))
+            if os.path.commonpath([dest_real, target_real]) != dest_real:
+                raise ValueError(f"Ruta insegura bloqueada en archivo ZIP: {member.filename}")
+        z.extractall(dest_real)
+        first = members[0].replace("\\", "/")
+        root = first.split("/")[0] if "/" in first else ""
+        candidate = os.path.join(dest_real, root) if root else ""
+        if candidate and os.path.isdir(candidate):
+            return candidate
+        return dest_real
+
+
 def download_and_install(
     url: str,
     progress_cb: Optional[Callable[[float], None]] = None,
@@ -125,9 +183,10 @@ def download_and_install(
         return
 
     def run():
+        zip_path = os.path.join(APP_DIR, "scrcpy_download.zip")
+        temp_extract = os.path.join(APP_DIR, "_scrcpy_extract_temp")
         try:
             ensure_app_dir()
-            zip_path = os.path.join(APP_DIR, "scrcpy_download.zip")
             # Download
             req = urllib.request.Request(url, headers={"User-Agent": "ScrcpyGUI"})
             with urllib.request.urlopen(req, timeout=120, context=get_ssl_context()) as r:
@@ -142,6 +201,21 @@ def download_and_install(
                         downloaded += len(chunk)
                         if progress_cb and total > 0:
                             progress_cb(downloaded / total)
+
+            # Optional SHA-256 verification against official release SHA256SUMS.txt
+            asset_name = url.rstrip("/").split("/")[-1].split("?")[0]
+            if "/releases/download/" in url and asset_name.endswith(".zip"):
+                sums_url = url.rsplit("/", 1)[0] + "/SHA256SUMS.txt"
+                sha_manifest = ""
+                try:
+                    s_req = urllib.request.Request(sums_url, headers={"User-Agent": "ScrcpyGUI"})
+                    with urllib.request.urlopen(s_req, timeout=10, context=get_ssl_context()) as sr:
+                        sha_manifest = sr.read().decode("utf-8", errors="replace")
+                except Exception as sha_exc:
+                    logger.debug("SHA256SUMS.txt not available (%s): %s", sums_url, sha_exc)
+                if sha_manifest:
+                    _verify_zip_sha256(zip_path, sha_manifest, asset_name)
+
             # Extract
             if progress_cb:
                 progress_cb(-1)  # indeterminate = extracting
@@ -154,25 +228,20 @@ def download_and_install(
             except Exception:
                 pass
 
-            temp_extract = os.path.join(APP_DIR, "_scrcpy_extract_temp")
             if os.path.isdir(temp_extract):
                 shutil.rmtree(temp_extract, ignore_errors=True)
             os.makedirs(temp_extract, exist_ok=True)
 
-            with zipfile.ZipFile(zip_path, "r") as z:
-                z.extractall(temp_extract)
-                members = z.namelist()
-                root = members[0].split("/")[0] if "/" in members[0] else ""
-                extracted_dir = os.path.join(temp_extract, root) if root and os.path.isdir(os.path.join(temp_extract, root)) else temp_extract
+            extracted_dir = _safe_extract_zip(zip_path, temp_extract)
 
-                os.makedirs(SCRCPY_DIR, exist_ok=True)
-                for item in os.listdir(extracted_dir):
-                    s = os.path.join(extracted_dir, item)
-                    d = os.path.join(SCRCPY_DIR, item)
-                    if os.path.isdir(s):
-                        shutil.copytree(s, d, dirs_exist_ok=True)
-                    else:
-                        shutil.copy2(s, d)
+            os.makedirs(SCRCPY_DIR, exist_ok=True)
+            for item in os.listdir(extracted_dir):
+                s = os.path.join(extracted_dir, item)
+                d = os.path.join(SCRCPY_DIR, item)
+                if os.path.isdir(s):
+                    shutil.copytree(s, d, dirs_exist_ok=True)
+                else:
+                    shutil.copy2(s, d)
 
             shutil.rmtree(temp_extract, ignore_errors=True)
             if os.path.isfile(zip_path):
@@ -180,6 +249,12 @@ def download_and_install(
             if done_cb:
                 done_cb(None)
         except Exception as e:
+            shutil.rmtree(temp_extract, ignore_errors=True)
+            if os.path.isfile(zip_path):
+                try:
+                    os.remove(zip_path)
+                except Exception:
+                    pass
             if done_cb:
                 done_cb(str(e))
     threading.Thread(target=run, daemon=True).start()
@@ -199,7 +274,7 @@ def is_adb_available() -> bool:
 
 def get_unauthorized_count() -> int:
     """Return the number of unauthorized devices from the last :func:`list_devices` call."""
-    return _last_unauthorized_count
+    return max(_last_unauthorized_count, get_adb_gateway().get_unauthorized_count())
 
 def get_device_model(serial):
     """Get the real device model name via ADB getprop with caching."""
@@ -208,72 +283,28 @@ def get_device_model(serial):
 
 
 def list_devices() -> list[tuple[str, str]]:
-    """Returns a list of (serial, model) for all connected ADB devices.
-
-    Also updates the module-level ``_last_unauthorized_count`` counter, which
-    can be queried via :func:`get_unauthorized_count`.
-    """
+    """Returns a list of (serial, model) for all connected ADB devices."""
     global _last_unauthorized_count
-    _last_unauthorized_count = 0
-    try:
-        adb = _get_adb_path() or "adb"
-        output = subprocess.check_output(
-            [adb, "devices", "-l"], text=True, stderr=subprocess.STDOUT,
-            **_subprocess_kwargs()
-        )
-        lines = output.strip().split("\n")[1:]
-        devices = []
-        for line in lines:
-            if not line.strip():
-                continue
-            if "unauthorized" in line:
-                _last_unauthorized_count += 1
-                continue
-            if "offline" in line:
-                continue
-            parts = line.split()
-            serial = parts[0]
-            # Try to get real model name via getprop
-            real_model = get_device_model(serial)
-            if real_model:
-                model = real_model
-            else:
-                # Fallback to the model: tag from adb devices -l
-                model = "Unknown"
-                for p in parts:
-                    if p.startswith("model:"):
-                        model = p.split(":")[1].replace("_", " ")
-                        break
-            devices.append((serial, model))
-        return devices
-    except Exception:
-        return []
+    gw = get_adb_gateway()
+    records = gw.list_devices()
+    _last_unauthorized_count = gw.get_unauthorized_count()
+    return [(r.serial, r.model or "Unknown") for r in records]
 
 def connect_wifi(ip: str) -> str:
     """Connect to a device over TCP/IP (runs ``adb connect ip``)."""
-    try:
-        adb = _get_adb_path()
-        if not adb: return "ADB no encontrado"
-        r = subprocess.run(
-            [adb, "connect", ip], capture_output=True, text=True, timeout=10,
-            **_subprocess_kwargs()
-        )
-        return r.stdout.strip() or r.stderr.strip()
-    except Exception as e:
-        return str(e)
+    if not _get_adb_path():
+        return "ADB no encontrado"
+    _, out = get_adb_gateway().connect_wifi(ip)
+    return out
 
 def pair_wifi(ip_port: str, code: str) -> str:
     """Pair with an Android 11+ wireless debugging host (runs ``adb pair ip:port code``)."""
-    try:
-        adb = _get_adb_path()
-        if not adb: return "ADB no encontrado"
-        r = subprocess.run(
-            [adb, "pair", ip_port, code], capture_output=True, text=True, timeout=15,
-            **_subprocess_kwargs()
-        )
-        return r.stdout.strip() or r.stderr.strip()
-    except Exception as e:
-        return str(e)
+    if not _get_adb_path():
+        return "ADB no encontrado"
+    _, out = get_adb_gateway().pair_wifi(ip_port, code)
+    return out
+
+pair_device = pair_wifi
 
 def _extract_ip(text):
     """Extracts the first non-loopback IPv4 from text using multiple patterns."""
@@ -358,97 +389,11 @@ def enable_tcpip(serial: str) -> str:
     except Exception as e:
         return f"Error: {str(e)}"
 
-POPULAR_APP_NAMES: dict[str, str] = {
-    # Browsers
-    "com.brave.browser": "Brave Browser",
-    "com.android.chrome": "Google Chrome",
-    "org.mozilla.firefox": "Firefox",
-    "com.microsoft.emmx": "Microsoft Edge",
-    "com.opera.browser": "Opera",
-    "com.opera.mini.native": "Opera Mini",
-    "com.duckduckgo.mobile.android": "DuckDuckGo",
-    "org.lineageos.jelly": "Navegador Jelly",
-    # Messaging & Social
-    "com.whatsapp": "WhatsApp",
-    "com.whatsapp.w4b": "WhatsApp Business",
-    "org.telegram.messenger": "Telegram",
-    "org.thunderdog.challegram": "Telegram X",
-    "com.discord": "Discord",
-    "com.instagram.android": "Instagram",
-    "com.facebook.katana": "Facebook",
-    "com.facebook.orca": "Messenger",
-    "com.facebook.lite": "Facebook Lite",
-    "com.zhiliaoapp.musically": "TikTok",
-    "com.twitter.android": "X (Twitter)",
-    "com.snapchat.android": "Snapchat",
-    "com.reddit.frontpage": "Reddit",
-    "com.pinterest": "Pinterest",
-    "com.linkedin.android": "LinkedIn",
-    "com.slack": "Slack",
-    "com.skype.raider": "Skype",
-    "com.viber.voip": "Viber",
-    # Multimedia & Streaming
-    "com.google.android.youtube": "YouTube",
-    "com.google.android.apps.youtube.music": "YouTube Music",
-    "com.spotify.music": "Spotify",
-    "com.netflix.mediaclient": "Netflix",
-    "com.amazon.avod.thirdpartyclient": "Prime Video",
-    "com.disney.disneyplus": "Disney+",
-    "com.max.main": "Max",
-    "tv.twitch.android.app": "Twitch",
-    "org.videolan.vlc": "VLC",
-    "com.crunchyroll.crunchyrollapp": "Crunchyroll",
-    # Google Ecosystem
-    "com.google.android.apps.maps": "Google Maps",
-    "com.google.android.gm": "Gmail",
-    "com.google.android.apps.photos": "Google Fotos",
-    "com.google.android.apps.docs": "Google Drive",
-    "com.google.android.keep": "Google Keep",
-    "com.google.android.calendar": "Google Calendar",
-    "com.google.android.deskclock": "Reloj (Google)",
-    "com.google.android.calculator": "Calculadora (Google)",
-    "com.google.android.googlequicksearchbox": "Google",
-    "com.google.android.apps.translate": "Traductor de Google",
-    # Productivity & Office
-    "com.microsoft.office.word": "Microsoft Word",
-    "com.microsoft.office.excel": "Microsoft Excel",
-    "com.microsoft.office.powerpoint": "PowerPoint",
-    "com.microsoft.office.officehubrow": "Microsoft 365 (Office)",
-    "com.adobe.reader": "Adobe Acrobat Reader",
-    "notion.id": "Notion",
-    # System & Hardware Tools
-    "com.android.vending": "Google Play Store",
-    "com.android.settings": "Ajustes del Sistema",
-    "com.android.camera": "Cámara",
-    "com.android.camera2": "Cámara",
-    "org.lineageos.aperture": "Cámara (Aperture)",
-    "com.android.gallery3d": "Galería",
-    "com.android.documentsui": "Archivos / Descargas",
-    "com.android.calculator2": "Calculadora",
-    "com.android.deskclock": "Reloj y Alarma",
-    "com.android.dialer": "Teléfono",
-    "com.android.contacts": "Contactos",
-    "com.android.messaging": "Mensajes SMS",
-    "com.android.fmradio": "Radio FM",
-    "flar2.devcheck": "DevCheck Hardware",
-    "io.chaldeaprjkt.gamespace": "Game Space",
-    "org.lineageos.eleven": "Reproductor de Música",
-    "org.lineageos.etar": "Calendario (Etar)",
-    "org.lineageos.recorder": "Grabadora de Voz",
-    "org.lineageos.audiofx": "AudioFX",
-    "org.omnirom.logcat": "MatLog / Logcat",
-    "com.google.ar.core": "Google Play Services for AR",
-}
+POPULAR_APP_NAMES: dict[str, str] = COMMON_APPS
 
 
 def _clean_app_name(pkg: str) -> str:
-    if pkg in POPULAR_APP_NAMES:
-        return POPULAR_APP_NAMES[pkg]
-    parts = pkg.split(".")
-    meaningful = [p for p in parts if p.lower() not in ("com", "org", "net", "io", "android", "app", "google", "apps", "mobile")]
-    if meaningful:
-        return " ".join(m.capitalize() for m in meaningful[-2:])
-    return parts[-1].capitalize()
+    return clean_app_name(pkg)
 
 
 def get_installed_apps(device_id: str) -> list[tuple[str, str]]:
@@ -603,43 +548,17 @@ def parse_displays(raw_output: str) -> list[tuple[str, str]]:
 
 
 def get_device_full_info(device_serial: str) -> dict:
-    """Retrieve full hardware and OS properties for a device via ADB getprop."""
-    adb = _get_adb_path()
-    if not adb:
-        return {"brand": "Android", "model": "Dispositivo", "android_version": "14", "sdk": 34}
-        
-    try:
-        kw = _subprocess_kwargs()
-        r = subprocess.run(
-            [adb, "-s", device_serial, "shell", "getprop"],
-            capture_output=True, text=True, timeout=5, **kw
-        )
-        out = r.stdout
-        
-        def _get_val(prop_name: str) -> str:
-            m = re.search(rf'\[{re.escape(prop_name)}\]:\s*\[(.*?)\]', out)
-            return m.group(1).strip() if m else ""
-            
-        model = _get_val("ro.product.model") or _get_val("ro.product.marketname") or "Android"
-        brand = _get_val("ro.product.brand") or _get_val("ro.product.manufacturer") or ""
-        android_ver = _get_val("ro.build.version.release") or "14"
-        sdk_str = _get_val("ro.build.version.sdk")
-        soc = _get_val("ro.soc.model") or _get_val("ro.board.platform") or ""
-        
-        try:
-            sdk_int = int(sdk_str)
-        except Exception:
-            sdk_int = 34
-            
-        return {
-            "model": model,
-            "brand": brand.capitalize(),
-            "android_version": android_ver,
-            "sdk": sdk_int,
-            "soc": soc,
-        }
-    except Exception:
+    """Retrieve full hardware and OS properties for a device via cached ADBGateway."""
+    if not _get_adb_path():
         return {"brand": "Android", "model": "Dispositivo", "android_version": "14", "sdk": 34, "soc": ""}
+    info = get_adb_gateway().get_device_properties(device_serial)
+    return {
+        "model": info.get("model") or "Dispositivo",
+        "brand": info.get("brand") or "Android",
+        "android_version": info.get("android_version") or "14",
+        "sdk": info.get("sdk") or 34,
+        "soc": info.get("soc") or "",
+    }
 
 
 def scan_device_capabilities(device_serial: str) -> dict:

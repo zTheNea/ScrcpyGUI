@@ -130,6 +130,31 @@ class TestADBGatewayOperations(unittest.TestCase):
         gw2 = get_adb_gateway()
         self.assertIs(gw1, gw2)
 
+    def test_expanded_common_apps_and_thread_safety(self):
+        import threading
+        from engine.adb import clean_app_name
+
+        self.assertEqual(clean_app_name("com.discord"), "Discord")
+        self.assertEqual(clean_app_name("org.videolan.vlc"), "VLC")
+
+        errors = []
+
+        def worker(idx: int):
+            try:
+                for _ in range(25):
+                    self.gateway._cache[f"dev_{idx}"] = {"brand": "Pixel", "model": str(idx)}
+                    _ = self.gateway.get_unauthorized_count()
+                    self.gateway.clear_cache(f"dev_{idx}")
+            except Exception as exc:
+                errors.append(exc)
+
+        threads = [threading.Thread(target=worker, args=(i,)) for i in range(6)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(errors, [])
+
 
 if __name__ == "__main__":
     unittest.main()

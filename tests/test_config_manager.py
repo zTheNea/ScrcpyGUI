@@ -72,8 +72,30 @@ class TestConfigManager(unittest.TestCase):
         success, mode = cfg.load_config(new_gui)
         self.assertFalse(success)
         self.assertEqual(mode, "")
-        # Check that backup file was created
+        # Check that backup file was created when none existed
         self.assertTrue(os.path.exists(cfg.CONFIG_FILE + ".bak"))
+
+    def test_load_corrupt_config_recovers_from_valid_bak(self):
+        # 1. Save valid initial config, then save a second time so .bak has a valid snapshot
+        gui = MockGUI()
+        gui.active_mode.set("desktop")
+        gui.v_fps.set(120)
+        cfg.save_config(gui)
+        gui.v_fps.set(144)
+        cfg.save_config(gui)  # Creates valid config.json.bak (with fps=120, mode=desktop)
+
+        # 2. Corrupt primary config.json
+        with open(cfg.CONFIG_FILE, "w", encoding="utf-8") as f:
+            f.write("{truncated_corrupt_json:")
+
+        # 3. Loading must recover from .bak without overwriting .bak with corrupt content
+        recovered_gui = MockGUI()
+        recovered_gui.active_mode.set("balanced")
+        success, mode = cfg.load_config(recovered_gui)
+        self.assertTrue(success)
+        self.assertEqual(mode, "desktop")
+        self.assertEqual(recovered_gui.active_mode.get(), "desktop")
+        self.assertEqual(recovered_gui.v_fps.get(), 120)
 
     def test_profile_crud(self):
         gui = MockGUI()

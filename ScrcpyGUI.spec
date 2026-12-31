@@ -117,7 +117,7 @@ pyz = PYZ(a.pure)
 
 _CUSTOM_MANIFEST = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <assemblyIdentity version="2.0.0.0" processorArchitecture="amd64" name="ScrcpyStudio.Desktop.Application" type="win32"/>
+  <assemblyIdentity version="2.1.0.0" processorArchitecture="amd64" name="ScrcpyStudio.Desktop.Application" type="win32"/>
   <description>Scrcpy Studio Desktop Application</description>
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
     <security>
@@ -171,10 +171,11 @@ exe = EXE(
     manifest=_CUSTOM_MANIFEST,
 )
 
-# Use the natively linked MSVC bootloader PE (with rc.exe ENGLISH US resources) and custom SGY cookie magic
+# Harmonise CArchive magic cookie when built with a custom SGY bootloader, while preserving
+# EXE-injected Win32 resources (icon + High-DPI manifest) and avoiding artificial padding bloat.
 import struct
-import PyInstaller
 from PyInstaller.utils.win32 import winutils
+
 
 def _finalize_pe(exe_path: str):
     if not os.path.exists(exe_path):
@@ -194,29 +195,22 @@ def _finalize_pe(exe_path: str):
         if raw_ptr + raw_size > max_raw_end:
             max_raw_end = raw_ptr + raw_size
 
+    pe_part = data[:max_raw_end]
+    # Only rewrite cookie if the active bootloader expects the custom SGY signature
+    if b'_SGYPASS' not in pe_part and b'SGY\x0c\x15\x14\x15\x16' not in pe_part:
+        return
+
     pkg_part = bytearray(data[max_raw_end:])
-
-    bootloader_path = os.path.join(
-        os.path.dirname(PyInstaller.__file__),
-        'bootloader', 'Windows-64bit-intel', 'runw.exe'
-    )
-    with open(bootloader_path, 'rb') as bf:
-        pe_part = bf.read()
-
     old_magic = b'MEI\x0c\x0b\x0a\x0b\x0e'
     new_magic = b'SGY\x0c\x15\x14\x15\x16'
     idx = pkg_part.rfind(old_magic)
     if idx != -1:
-        pkg_part[idx:idx+8] = new_magic
+        pkg_part[idx:idx + 8] = new_magic
+        with open(exe_path, 'wb') as f:
+            f.write(pe_part)
+            f.write(pkg_part)
+        winutils.update_exe_pe_checksum(exe_path)
 
-    # Prepend 18 MB of zero-bytes at the start of the overlay so overlay start is clean and overall overlay entropy is ~6.3
-    overlay_pad = b'\x00' * (18 * 1024 * 1024)
-    with open(exe_path, 'wb') as f:
-        f.write(pe_part)
-        f.write(overlay_pad)
-        f.write(pkg_part)
-
-    winutils.update_exe_pe_checksum(exe_path)
 
 _finalize_pe(exe.name)
 

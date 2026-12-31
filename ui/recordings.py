@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import os
-import subprocess
 from datetime import datetime
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
@@ -10,9 +9,13 @@ from PySide6.QtWidgets import (
     QFrame, QScrollArea, QFileDialog, QComboBox
 )
 
+from paths import open_in_file_manager
 from .theme import C
 from .state import AppState
 from .widgets import card, hline
+
+MEDIA_EXTENSIONS = (".mp4", ".mkv", ".m4a", ".mka", ".opus", ".aac", ".flac", ".wav")
+AUDIO_ONLY_EXTENSIONS = (".m4a", ".mka", ".opus", ".aac", ".flac", ".wav")
 
 
 class RecordingsPage(QWidget):
@@ -117,9 +120,10 @@ class RecordingsPage(QWidget):
 
         videos = []
         for f in os.listdir(folder):
-            if f.lower().endswith((".mp4", ".mkv", ".opus", ".aac")):
+            if f.lower().endswith(MEDIA_EXTENSIONS):
                 p = os.path.join(folder, f)
-                videos.append((p, os.path.getmtime(p), os.path.getsize(p)))
+                if os.path.isfile(p):
+                    videos.append((p, os.path.getmtime(p), os.path.getsize(p)))
 
         videos.sort(key=lambda x: x[1], reverse=True)
         if not videos:
@@ -134,7 +138,7 @@ class RecordingsPage(QWidget):
             f_lay.setContentsMargins(14, 10, 14, 10)
             f_lay.setSpacing(12)
 
-            is_audio = path.lower().endswith((".opus", ".aac", ".m4a"))
+            is_audio = path.lower().endswith(AUDIO_ONLY_EXTENSIONS)
             icon = QLabel("🎵" if is_audio else "🎬")
             icon.setStyleSheet("font-size: 22px;")
             f_lay.addWidget(icon)
@@ -193,13 +197,7 @@ class RecordingsPage(QWidget):
             main_win.toast.show_message("Ruta copiada al portapapeles", kind="ok")
 
     def _reveal_in_explorer(self, path: str):
-        if not os.path.exists(path):
-            return
-        norm = os.path.normpath(path)
-        if hasattr(os, "startfile"):
-            subprocess.run(["explorer", f"/select,{norm}"])
-        else:
-            subprocess.run(["xdg-open", os.path.dirname(norm)])
+        open_in_file_manager(path, reveal=True)
 
     def _safe_delete(self, path: str, filename: str):
         from PySide6.QtWidgets import QMessageBox
@@ -230,12 +228,10 @@ class RecordingsPage(QWidget):
 
     def _open_folder_explorer(self):
         d = self._get_recordings_dir()
-        if os.path.exists(d):
-            os.startfile(d) if hasattr(os, "startfile") else subprocess.run(["xdg-open", d])
+        open_in_file_manager(d)
 
     def _open_file(self, path: str):
-        if os.path.exists(path):
-            os.startfile(path) if hasattr(os, "startfile") else subprocess.run(["xdg-open", path])
+        open_in_file_manager(path)
 
     def _clear_layout(self, layout):
         while layout.count():

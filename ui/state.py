@@ -220,6 +220,11 @@ class AppState:
     def disabled_reason(self, key: str) -> str:
         """Return a human reason if *key* cannot be used right now ('' = ok)."""
         cam = self.get("video_source") == "camera"
+        pure_otg = bool(self.get("otg_mode") and not self.get("audio"))
+        if pure_otg and key not in ("otg_mode", "audio"):
+            return "El modo OTG puro sin audio solo reenvía teclado/ratón por USB."
+        if cam and key == "camera_facing" and str(self.get("camera_id") or "").strip() not in ("", "0"):
+            return "Deja el ID de cámara en 0 para elegir lente frontal/trasera."
         if key in NEEDS_CONTROL and (self.get("no_control") or cam):
             return "No disponible en modo Solo lectura / Cámara (scrcpy lo rechaza)."
         if key in ("keyboard", "mouse", "gamepad") and (self.get("no_control") or cam):

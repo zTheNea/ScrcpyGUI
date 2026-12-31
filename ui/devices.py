@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
 
 import re
 import scrcpy_manager as mgr
+from engine.adb import get_adb_gateway
 from .theme import C
 from .state import AppState
 from .services import DeviceInfo, run_async, scan_devices, scan_details
@@ -306,10 +307,17 @@ class DevicesPage(QWidget):
         if not ip:
             return
         self.lbl_wifi_status.setText("Conectando...")
-        run_async(lambda: mgr.connect_wifi(ip), self._on_wifi_connected)
+        run_async(lambda: get_adb_gateway().connect_wifi(ip), self._on_wifi_connected)
 
     def _on_wifi_connected(self, res):
-        ok, msg = res if isinstance(res, tuple) else (False, str(res))
+        if isinstance(res, Exception):
+            ok, msg = False, str(res)
+        elif isinstance(res, tuple) and len(res) == 2:
+            ok, msg = bool(res[0]), str(res[1])
+        else:
+            msg = str(res)
+            low = msg.lower()
+            ok = ("connected" in low or "successfully paired" in low) and "unable" not in low and "failed" not in low
         self.lbl_wifi_status.setText(f"{'✅' if ok else '❌'} {msg}")
         self.refresh()
 
@@ -319,7 +327,7 @@ class DevicesPage(QWidget):
             host, code = dlg.get_data()
             if host and code:
                 self.lbl_wifi_status.setText("Vinculando...")
-                run_async(lambda: mgr.pair_device(host, code), self._on_wifi_connected)
+                run_async(lambda: get_adb_gateway().pair_wifi(host, code), self._on_wifi_connected)
 
     def _auto_connect_usb(self):
         target = self.state.device

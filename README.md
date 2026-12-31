@@ -1,4 +1,4 @@
-# Scrcpy Studio v2.0.0 (ScrcpyGUI)
+# Scrcpy Studio v2.1.0 (ScrcpyGUI)
 
 > [!IMPORTANT]
 > **Aviso Legal / Disclaimer**: Scrcpy Studio es una interfaz grafica (GUI) independiente y no oficial disenada para facilitar el uso de [scrcpy](https://github.com/Genymobile/scrcpy). Este proyecto es un **complemento** y no esta afiliado, asociado ni respaldado por **Genymobile** ni por los desarrolladores originales de scrcpy. Todas las marcas comerciales y el motor de streaming pertenecen a sus respectivos dueños.
@@ -7,31 +7,25 @@ Una suite visual profesional, moderna y optimizada para la gestion, control y tr
 
 ---
 
-## Novedades de la Version 2.0.0
+## Novedades de la Version 2.1.0
 
-* **Nueva Suite Scrcpy Studio (PySide6)**:
+* **Suite Scrcpy Studio Consolidada (100% PySide6)**:
+  * **Eliminacion del Modo Legado (`CustomTkinter`)**: Arquitectura unificada, ligera y sin dependencias heredadas (`Pillow` / `customtkinter`), reduciendo el tamano del ejecutable portable en casi **19 MB**.
+  * **Selector de Modos Especializados en Inicio**: Acceso directo a **13 presets adicionales** (Cine 2K H.265, Stream/OBS, OTG Puro, OTG + Audio, Competitivo, Multi-Monitor, Grabacion Headless, Solo Lectura, VP9/VP8).
   * **Navigation Rail** moderno con vistas modulares: **Inicio**, **Dispositivos**, **Perfiles**, **Grabaciones** y **Ajustes**.
-  * **Ajustes Rapidos con Menus Desplegables**: Reemplazo de barras deslizantes imprecisas por selectores desplegables con valores estandar (Resolucion, FPS, Bitrate, Codec).
-  * **Presets Inteligentes a 1 Clic**: Presets preconfigurados y validados por hardware (Webcam Pro, Ultra Baja Latencia, Gaming 120 FPS, Pantalla Virtual y Audio OTG).
-  * **Apartado de Camara Especializado**: La seccion de camara web adapta los controles exclusivamente para la captura de video (antorcha flash, zoom y orientacion).
+  * **Cierre Seguro de Sesiones y Grabaciones**: Confirmacion preventiva y finalizacion controlada para garantizar la integridad del contenedor `.mp4`/`.mkv` al salir.
 * **Motor Backend Unificado (`engine/adb.py`)**:
-  * Gateway singleton thread-safe con DTOs fuertemente tipados (`DeviceRecord`, `BatteryStatus`, `DisplayMetrics`, `InstalledApp`).
-  * Cache de propiedades de hardware en memoria que reduce la latencia de escaneo en mas del 70%.
-* **Persistencia Atomica y Resiliente (`paths.py`)**:
-  * Escritura atomica (`atomic_write_json`) con `fsync` y reemplazo atomico `os.replace` para evitar archivos truncados.
-  * Respaldos automaticos `.bak` y auto-recuperacion transparente ante archivos danados.
-* **Pool de Workers Controlado (`ui/services.py`)**:
-  * Concurrencia acotada con `ThreadPoolExecutor(max_workers=4)` que previene la saturacion del bus USB y del servidor ADB.
-* **Compatibilidad Total con Scrcpy 5.0+**:
-  * Decodificacion de video por hardware en GPU (`--hwdec=d3d11va`, `auto`).
-  * Alineacion de dimensiones (`--min-size-alignment`) y desactivacion de mipmaps (`--no-mipmaps`).
-  * Sintaxis de forzado de apps (`--start-app=+pkg`) condicional a la version detectada.
-* **Selector Inteligente de Aplicaciones**:
-  * Escaneo automatico de apps instaladas con resolucion de nombres amigables offline sin requerir paquetes manuales.
-* **Gestor de Grabaciones**:
-  * Explorador de archivos de video grabados con reproduccion directa y acceso a directorio.
-* **99 Tests Automatizados**:
-  * Suite de pruebas unitarias cubriendo DTOs, versionado, persistencia y gateways.
+  * Gateway singleton thread-safe protegido con `RLock`, DTOs tipados (`DeviceRecord`, `BatteryStatus`, `DisplayMetrics`, `InstalledApp`) y catalogo ampliado de ~75 nombres de apps populares offline.
+  * Conexion manual por IP, vinculacion por codigo (Android 11+) y reinicio del servidor ADB integrados directamente con `ADBGateway`.
+* **Seguridad, Integridad y Persistencia Resiliente**:
+  * **Descargas Verificadas**: Validacion de integridad contra `SHA256SUMS.txt` oficial y extraccion protegida contra *Zip-Slip*.
+  * **Auto-recuperacion `.bak` Real**: `config_manager` recupera configuraciones desde `.bak` sin sobrescribir respaldos sanos y preserva ajustes personalizados al iniciar o cambiar perfiles.
+  * **Sanitizacion HTML y CLI**: Prevencion de inyeccion HTML en la vista previa de comandos y entrecomillado seguro multiplataforma para rutas con espacios.
+* **Compatibilidad Total con Scrcpy 5.0+ y Gestor Multimedia Completo**:
+  * Decodificacion de video por hardware en GPU (`--hwdec=d3d11va`, `auto`), `--min-size-alignment`, `--no-mipmaps` y `--start-app=+pkg`.
+  * Soporte completo de extensiones de video y audio en Grabaciones (`.mp4`, `.mkv`, `.m4a`, `.mka`, `.opus`, `.aac`, `.flac`, `.wav`).
+* **110 Tests Automatizados**:
+  * Suite de pruebas unitarias y de regresion cubriendo DTOs, concurrencia, seguridad ZIP/SHA-256, escape HTML/CLI, persistencia y vistas PySide6.
 
 ---
 
@@ -80,11 +74,8 @@ cd ScrcpyGUI
 # 2. Instalar dependencias de Python
 pip install -r requirements.txt
 
-# 3. Iniciar Scrcpy Studio (Interfaz Moderna PySide6)
+# 3. Iniciar Scrcpy Studio (PySide6)
 python main.py
-
-# Alternativa: Modo Legado (CustomTkinter)
-python scrcpy_gui.py
 ```
 
 ### Ejecutar Pruebas Unitarias
@@ -100,7 +91,6 @@ python -m unittest discover tests
 ```
 ScrcpyGUI/
 ├── main.py                 # Punto de entrada de Scrcpy Studio (PySide6)
-├── scrcpy_gui.py           # Interfaz clasica / modo legado (CustomTkinter)
 ├── paths.py                # Rutas del sistema y persistencia atomica JSON
 ├── diagnostics.py          # Verificaciones previas pre-flight y auto-remediacion
 ├── history_manager.py      # Historial de sesiones y estadisticas
@@ -121,7 +111,7 @@ ScrcpyGUI/
 │   ├── theme.py            # Tokens de diseno, paleta y stylesheet global
 │   ├── services.py         # Pool de workers y gestion de subprocesos
 │   └── widgets.py          # Componentes reutilizables (Toasts, Toggles, Cards)
-└── tests/                  # Suite de pruebas unitarias (99 tests)
+└── tests/                  # Suite de pruebas unitarias (110 tests)
     ├── test_adb_gateway.py
     ├── test_command_builder.py
     ├── test_config_manager.py
@@ -138,4 +128,4 @@ ScrcpyGUI/
 ## Licencia
 Este proyecto esta bajo la Licencia **MIT**. Consulta el archivo [LICENSE](LICENSE) para mas detalles.
 
-*Desarrollado por [zTheNea](https://github.com/zTheNea) - Octubre 2026*
+*Desarrollado por [zTheNea](https://github.com/zTheNea) - Diciembre 2026*

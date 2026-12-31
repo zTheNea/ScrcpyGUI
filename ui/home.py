@@ -7,16 +7,17 @@ from PySide6.QtCore import Qt, Signal, QTimer
 from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel, QPushButton,
-    QFrame, QScrollArea, QSizePolicy, QApplication, QLineEdit
+    QFrame, QScrollArea, QSizePolicy, QApplication, QLineEdit, QComboBox
 )
 
 import scrcpy_manager as mgr
 from command_builder import build_scrcpy_args
+from presets import PRESETS
 from .theme import C, RADIUS_CARD, RADIUS_CTRL
 from .state import AppState
-from .schema import MAIN_SECTIONS, get_goal_sections
+from .schema import MAIN_SECTIONS, SPECIALIZED_PRESETS, get_goal_sections
 from .services import DeviceInfo, SessionManager, Diagnosis, run_async, scan_devices, scan_details
-from .widgets import GoalCard, SettingRow, card, hline, label, Toast, format_command_html
+from .widgets import GoalCard, SettingRow, card, hline, label, Toast, format_command_html, format_command_cli
 from .dialogs import AdvancedDialog
 
 
@@ -31,13 +32,13 @@ GOALS = [
         "id": "gaming",
         "icon": "🎮",
         "title": "Gaming 120 FPS",
-        "desc": "Ultra fluido: 120 FPS, códec H.265 y búfer ultracorto.",
+        "desc": "Ultra fluido: 120 FPS, control UHID/Gamepad y aceleración GPU.",
     },
     {
         "id": "desktop",
         "icon": "🖥️",
         "title": "Modo Escritorio",
-        "desc": "1440p, teclado nativo y ratón virtual UHID independiente.",
+        "desc": "Monitor virtual 1080p flexible, teclado nativo y ratón UHID.",
     },
     {
         "id": "virtual",
@@ -107,6 +108,18 @@ class HomePage(QWidget):
         lbl_goals.setObjectName("eyebrow")
         goals_header.addWidget(lbl_goals)
         goals_header.addStretch()
+
+        self.combo_extra_modes = QComboBox()
+        self.combo_extra_modes.setMinimumWidth(210)
+        self.combo_extra_modes.setCursor(Qt.PointingHandCursor)
+        self.combo_extra_modes.setToolTip("Accede a presets especializados (Cine 2K, OBS, OTG, Multi-Monitor, Solo lectura...)")
+        self.combo_extra_modes.addItem("⚡ Más modos especializados...", "")
+        for p_key in SPECIALIZED_PRESETS:
+            p_data = PRESETS.get(p_key)
+            if p_data:
+                self.combo_extra_modes.addItem(p_data["label"], p_key)
+        self.combo_extra_modes.currentIndexChanged.connect(self._on_extra_mode_picked)
+        goals_header.addWidget(self.combo_extra_modes)
         left_col.addLayout(goals_header)
 
         # Goals 2x3 Grid
@@ -282,11 +295,54 @@ class HomePage(QWidget):
         self.session_mgr.changed.connect(self._update_sessions_state)
         self.session_mgr.failed.connect(self._on_session_failed)
 
-        # Sync initial state and render contextual inspector
+        # Sync initial state and render contextual inspector without overwriting persisted config
+        self.sync_from_state()
+
+    def sync_from_state(self):
+        """Reflect current AppState in GoalCards, inspector, chips, and command bar without resetting values."""
         mode = self.state.active_mode.get() or "balanced"
-        if mode in self.goal_buttons:
-            self.goal_buttons[mode].setChecked(True)
-        self._on_goal_selected(mode)
+        alias_to_goal = {"virtual_app": "virtual", "mirror": "balanced", "app": "virtual"}
+        goal_id = alias_to_goal.get(mode, mode)
+        if goal_id in self.goal_buttons:
+            btn = self.goal_buttons[goal_id]
+            btn.blockSignals(True)
+            btn.setChecked(True)
+            btn.blockSignals(False)
+            goal_title = btn.accessibleName()
+            if hasattr(self, "combo_extra_modes"):
+                self.combo_extra_modes.blockSignals(True)
+                self.combo_extra_modes.setCurrentIndex(0)
+                self.combo_extra_modes.blockSignals(False)
+        else:
+            for b in self.goal_buttons.values():
+                b.blockSignals(True)
+                b.setAutoExclusive(False)
+                b.setChecked(False)
+                b.setAutoExclusive(True)
+                b.blockSignals(False)
+            if hasattr(self, "combo_extra_modes"):
+                self.combo_extra_modes.blockSignals(True)
+                idx = self.combo_extra_modes.findData(mode)
+                self.combo_extra_modes.setCurrentIndex(idx if idx >= 0 else 0)
+                self.combo_extra_modes.blockSignals(False)
+            p_info = PRESETS.get(mode, {})
+            raw_lbl = str(p_info.get("label", mode or "Sesión"))
+            goal_title = raw_lbl.split(" ", 1)[1] if " " in raw_lbl and not raw_lbl[0].isalnum() else raw_lbl
+
+        self.btn_launch.setText(f"▶ Iniciar {goal_title}")
+        self.lbl_insp.setText(f"AJUSTES — {goal_title.upper()}")
+        self._render_inspector_for_goal(goal_id)
+        self._update_command_line()
+        self._update_chips()
+        if goal_id == "virtual" and self.current_device and not self.state.available_apps:
+            run_async(lambda: mgr.get_installed_apps(self.current_device.serial),
+                      lambda apps: self.state.set_available_apps(apps) if apps else None)
+
+    def _on_extra_mode_picked(self, _idx: int):
+        p_key = self.combo_extra_modes.currentData()
+        if p_key:
+            self.state.apply_preset(p_key)
+            self.sync_from_state()
 
     def _on_goal_double_clicked(self, gid: str):
         self._on_goal_selected(gid)
@@ -294,13 +350,7 @@ class HomePage(QWidget):
 
     def _on_goal_selected(self, gid: str):
         self.state.apply_preset(gid)
-        goal_title = self.goal_buttons[gid].accessibleName()
-        self.btn_launch.setText(f"▶ Iniciar {goal_title}")
-        self.lbl_insp.setText(f"AJUSTES — {goal_title.upper()}")
-        self._render_inspector_for_goal(gid)
-        if gid == "virtual" and self.current_device and not self.state.available_apps:
-            run_async(lambda: mgr.get_installed_apps(self.current_device.serial),
-                      lambda apps: self.state.set_available_apps(apps) if apps else None)
+        self.sync_from_state()
 
     def _render_inspector_for_goal(self, gid: str):
         self._clear_layout(self.insp_content_lay)
@@ -331,7 +381,7 @@ class HomePage(QWidget):
         if self.current_device:
             cfg["device"] = self.current_device.serial
         args = ["scrcpy"] + build_scrcpy_args(cfg, is_windows=mgr.IS_WINDOWS, scrcpy_version=mgr.get_installed_version())
-        self._raw_cmd_str = " ".join(args)
+        self._raw_cmd_str = format_command_cli(args, is_windows=mgr.IS_WINDOWS)
         cmd_html = format_command_html(args)
         self.lbl_cmd.setText(cmd_html)
         self.lbl_cmd.setToolTip(self._raw_cmd_str)

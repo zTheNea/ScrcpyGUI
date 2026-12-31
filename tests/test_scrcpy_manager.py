@@ -82,5 +82,64 @@ class TestDeviceParsers(unittest.TestCase):
         self.assertEqual(displays[1][0], "2")
 
 
+class TestZipSecurityAndIntegrity(unittest.TestCase):
+    def test_safe_extract_blocks_zip_slip_and_empty_zip(self):
+        import os
+        import shutil
+        import tempfile
+        import zipfile
+        from scrcpy_manager import _safe_extract_zip
+
+        tmp = tempfile.mkdtemp()
+        try:
+            # 1. Empty zip raises ValueError
+            empty_zip = os.path.join(tmp, "empty.zip")
+            with zipfile.ZipFile(empty_zip, "w"):
+                pass
+            with self.assertRaises(ValueError):
+                _safe_extract_zip(empty_zip, os.path.join(tmp, "out_empty"))
+
+            # 2. Zip-Slip traversal raises ValueError
+            evil_zip = os.path.join(tmp, "evil.zip")
+            with zipfile.ZipFile(evil_zip, "w") as z:
+                z.writestr("../escaped.exe", b"malicious")
+            with self.assertRaises(ValueError):
+                _safe_extract_zip(evil_zip, os.path.join(tmp, "out_evil"))
+            self.assertFalse(os.path.exists(os.path.join(tmp, "escaped.exe")))
+
+            # 3. Valid nested zip extracts cleanly
+            good_zip = os.path.join(tmp, "good.zip")
+            with zipfile.ZipFile(good_zip, "w") as z:
+                z.writestr("scrcpy-win64-v3.1/scrcpy.exe", b"binary")
+            extracted_root = _safe_extract_zip(good_zip, os.path.join(tmp, "out_good"))
+            self.assertTrue(os.path.isfile(os.path.join(extracted_root, "scrcpy.exe")))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_verify_zip_sha256(self):
+        import hashlib
+        import os
+        import shutil
+        import tempfile
+        from scrcpy_manager import _verify_zip_sha256
+
+        tmp = tempfile.mkdtemp()
+        try:
+            zpath = os.path.join(tmp, "scrcpy-win64-v3.1.zip")
+            payload = b"scrcpy-release-content"
+            with open(zpath, "wb") as f:
+                f.write(payload)
+            digest = hashlib.sha256(payload).hexdigest()
+
+            manifest_ok = f"{digest}  scrcpy-win64-v3.1.zip\n"
+            self.assertTrue(_verify_zip_sha256(zpath, manifest_ok, "scrcpy-win64-v3.1.zip"))
+
+            manifest_bad = f"{'0' * 64}  scrcpy-win64-v3.1.zip\n"
+            with self.assertRaises(ValueError):
+                _verify_zip_sha256(zpath, manifest_bad, "scrcpy-win64-v3.1.zip")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
 if __name__ == "__main__":
     unittest.main()

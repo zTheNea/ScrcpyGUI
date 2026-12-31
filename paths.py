@@ -8,6 +8,9 @@ from __future__ import annotations
 
 import os
 import platform
+import subprocess
+import sys
+from typing import Any
 
 IS_WINDOWS: bool = platform.system() == "Windows"
 """``True`` when running on Microsoft Windows."""
@@ -65,6 +68,30 @@ def ensure_recordings_dir() -> str:
     """Create and return the recordings directory."""
     os.makedirs(RECORDINGS_DIR, exist_ok=True)
     return RECORDINGS_DIR
+
+
+def open_in_file_manager(path: str, reveal: bool = False) -> bool:
+    """Open a file/directory or reveal a file in the native OS file manager."""
+    if not path or not os.path.exists(path):
+        return False
+    norm = os.path.normpath(path)
+    try:
+        if IS_WINDOWS:
+            if reveal and os.path.isfile(norm):
+                subprocess.Popen(["explorer", f"/select,{norm}"])
+            else:
+                os.startfile(norm)  # type: ignore[attr-defined]
+        elif sys.platform == "darwin":
+            if reveal and os.path.isfile(norm):
+                subprocess.Popen(["open", "-R", norm])
+            else:
+                subprocess.Popen(["open", norm])
+        else:
+            target = os.path.dirname(norm) if (reveal and os.path.isfile(norm)) else norm
+            subprocess.Popen(["xdg-open", target])
+        return True
+    except Exception:
+        return False
 
 
 def atomic_write_json(filepath: str, data: Any, backup: bool = False, indent: int = 2) -> None:

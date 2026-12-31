@@ -2,17 +2,17 @@
 from __future__ import annotations
 
 import os
-from typing import Optional
-from PySide6.QtCore import Qt, QSize, QTimer
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, QStackedWidget,
-    QFrame, QPushButton, QLabel, QPlainTextEdit, QSplitter, QApplication,
-    QMessageBox
+    QFrame, QPushButton, QLabel, QPlainTextEdit, QApplication,
+    QMessageBox,
 )
 
 import config_manager as cfg
 import scrcpy_manager as mgr
+from paths import get_asset_path
 from .theme import C, stylesheet
 from .state import AppState
 from .services import SessionManager
@@ -30,8 +30,7 @@ class AppWindow(QMainWindow):
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Scrcpy Studio v2.0.0 — Centro de Control Móvil")
-        from paths import get_asset_path
+        self.setWindowTitle("Scrcpy Studio v2.1.0 — Centro de Control Móvil")
         icon_path = get_asset_path(os.path.join("ui", "assets", "icon.ico"))
         if os.path.isfile(icon_path):
             self.setWindowIcon(QIcon(icon_path))
@@ -43,11 +42,14 @@ class AppWindow(QMainWindow):
         self.state = AppState()
         self.session_mgr = SessionManager()
 
-        # Load persisted settings if any
+        # Load persisted settings if any; otherwise apply default balanced preset
+        loaded_cfg = False
         try:
-            cfg.load_config(self.state)
+            loaded_cfg, _ = cfg.load_config(self.state)
         except Exception:
             pass
+        if not loaded_cfg:
+            self.state.apply_preset("balanced")
 
         self._build_ui()
         self._wire_signals()
@@ -289,7 +291,6 @@ class AppWindow(QMainWindow):
         caps = self.page_home.current_device.caps if self.page_home.current_device else None
         ok = self.session_mgr.start(cfg_dict, caps)
         if ok:
-            # Persist state
             try:
                 cfg.save_config(self.state)
             except Exception:
@@ -301,13 +302,13 @@ class AppWindow(QMainWindow):
         self.toast.show_message(f"Dispositivo activo: {serial}", kind="info")
 
     def _on_profile_loaded(self, name: str):
+        self.page_home.sync_from_state()
         self.navigate_to(0)
         self.toast.show_message(f"Perfil '{name}' cargado.", kind="ok")
 
     def _on_session_failed(self, diag):
         if diag:
             self.toast.show_message(diag.message, kind="error")
-            # Auto expand console if failed
             if not self.log_text.isVisible():
                 self._toggle_console()
 
@@ -337,9 +338,31 @@ class AppWindow(QMainWindow):
         self.toast.reposition()
 
     def closeEvent(self, event):
+        active_cnt = self.session_mgr.count()
+        if active_cnt > 0:
+            is_rec = self.session_mgr.has_active_recording()
+            msg_txt = (
+                f"Hay {active_cnt} sesión(es) activa(s) y una grabación en curso.\n"
+                "Al cerrar, Scrcpy Studio finalizará y guardará el archivo de video antes de salir.\n\n"
+                "¿Deseas detener las sesiones y cerrar la aplicación?"
+                if is_rec else
+                f"Hay {active_cnt} sesión(es) de scrcpy activa(s).\n"
+                "¿Deseas detenerlas y cerrar Scrcpy Studio?"
+            )
+            reply = QMessageBox.question(
+                self,
+                "Cerrar Scrcpy Studio",
+                msg_txt,
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No,
+            )
+            if reply != QMessageBox.Yes:
+                event.ignore()
+                return
         try:
             cfg.save_config(self.state)
         except Exception:
             pass
-        self.session_mgr.stop_all()
+        if active_cnt > 0:
+            self.session_mgr.stop_all(blocking=True)
         super().closeEvent(event)

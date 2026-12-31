@@ -352,6 +352,102 @@ class TestUiStudio(unittest.TestCase):
         home._apply_diagnosis_fix()
         self.assertEqual(navigated, [True])
 
+    def test_home_preserves_loaded_custom_state_on_startup(self):
+        """HomePage initialization must NOT reset custom user settings loaded from config.json."""
+        import sys
+        from unittest.mock import patch
+        from PySide6.QtWidgets import QApplication
+        from ui.home import HomePage
+        from ui.services import SessionManager
+
+        _ = QApplication.instance() or QApplication(sys.argv)
+        self.state.active_mode.set("gaming")
+        self.state.set("fps", 90)
+        self.state.set("bitrate", 32)
+        self.state.set("window_title", "Mi Stream Personalizado")
+
+        sm = SessionManager()
+        with patch("ui.home.HomePage.refresh_devices"):
+            home = HomePage(self.state, sm)
+
+        self.assertEqual(self.state.get("fps"), 90)
+        self.assertEqual(self.state.get("bitrate"), 32)
+        self.assertEqual(self.state.get("window_title"), "Mi Stream Personalizado")
+        self.assertTrue(home.goal_buttons["gaming"].isChecked())
+
+    def test_command_html_escapes_injection_and_cli_quotes_spaces(self):
+        """format_command_html must escape HTML characters and format_command_cli must quote spaces."""
+        from ui.widgets import format_command_html, format_command_cli
+
+        args = ["scrcpy", "--window-title=<script>alert(1)</script> & Demo", "--record=C:/My Videos/rec 1.mp4"]
+        html_out = format_command_html(args)
+        self.assertNotIn("<script>", html_out)
+        self.assertIn("&lt;script&gt;", html_out)
+        self.assertIn("&amp;", html_out)
+
+        cli_win = format_command_cli(args, is_windows=True)
+        self.assertIn('"--record=C:/My Videos/rec 1.mp4"', cli_win)
+
+    def test_restart_adb_server_callback_invoked(self):
+        """restart_adb_server must invoke its callback without keyword argument TypeError."""
+        import time
+        from unittest.mock import patch
+        from PySide6.QtWidgets import QApplication
+        from ui.services import restart_adb_server
+
+        app = QApplication.instance() or QApplication([])
+        results = []
+
+        with patch("engine.adb.ADBGateway.restart_server", return_value=(True, "OK")):
+            restart_adb_server(lambda ok, msg: results.append((ok, msg)))
+            deadline = time.monotonic() + 2.0
+            while not results and time.monotonic() < deadline:
+                app.processEvents()
+                time.sleep(0.02)
+
+        self.assertEqual(results, [(True, "OK")])
+
+    def test_devices_page_wifi_connected_tuple_and_error(self):
+        """DevicesPage._on_wifi_connected must display success on (True, msg) and failure on Exception."""
+        import sys
+        from unittest.mock import patch
+        from PySide6.QtWidgets import QApplication
+        from ui.devices import DevicesPage
+
+        _ = QApplication.instance() or QApplication(sys.argv)
+        with patch("ui.devices.DevicesPage.refresh"):
+            page = DevicesPage(self.state)
+            page._on_wifi_connected((True, "connected to 192.168.1.50:5555"))
+            self.assertIn("✅", page.lbl_wifi_status.text())
+
+            page._on_wifi_connected(RuntimeError("timeout"))
+            self.assertIn("❌", page.lbl_wifi_status.text())
+
+    def test_session_manager_respects_custom_window_title(self):
+        """SessionManager.start must keep user's custom window_title instead of overwriting it."""
+        from unittest.mock import patch
+        from ui.services import SessionManager
+
+        sm = SessionManager()
+        captured_args = []
+
+        def fake_thread(*args, **kwargs):
+            captured_args.append(kwargs.get("args"))
+            class DummyThread:
+                def start(self): pass
+            return DummyThread()
+
+        cfg_dict = self.state.to_config()
+        cfg_dict["window_title"] = "OBS Capture Window"
+        with patch("scrcpy_manager.get_scrcpy_path", return_value="C:/scrcpy/scrcpy.exe"), \
+             patch("threading.Thread", side_effect=fake_thread):
+            ok = sm.start(cfg_dict)
+            self.assertTrue(ok)
+            self.assertEqual(len(captured_args), 1)
+            _, title, cli_args, *_ = captured_args[0]
+            self.assertEqual(title, "OBS Capture Window")
+            self.assertIn("--window-title=OBS Capture Window", cli_args)
+
 
 if __name__ == "__main__":
     unittest.main()

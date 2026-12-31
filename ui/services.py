@@ -95,7 +95,9 @@ def diagnose_exit(lines: list[str]) -> Optional[Diagnosis]:
     if "connection reset" in text or "broken pipe" in text or "connection refused" in text:
         return Diagnosis("Se perdió la conexión TCP/IP con el dispositivo. Verifica que el móvil siga conectado a la misma red Wi-Fi.",
                          fix_label="Buscar dispositivos", action="refresh")
-    if "tcpip" in text or "192.168." in text or "10." in text or "172." in text:
+    has_net_target = ("tcpip" in text or ":5555" in text or "192.168." in text or "10." in text or "172." in text)
+    has_net_failure = any(tok in text for tok in ("adb: error", "protocol fault", "closed", "eof", "timeout", "unreachable", "disconnected"))
+    if has_net_target and has_net_failure:
         return Diagnosis("La sesión Wi-Fi se cerró inesperadamente. Apliquemos valores estables para conexión inalámbrica.",
                          {"screen_off": False, "bitrate": 8, "fps": 60, "video_buffer": 30, "audio_buf": 80, "keyboard": "sdk", "mouse": "sdk"},
                          fix_label="Aplicar valores seguros para Wi-Fi")
@@ -189,6 +191,7 @@ class Session:
     started: str
     app: str = ""
     virtual: bool = False
+    recording: bool = False
 
 
 class SessionManager(QObject):
@@ -209,6 +212,10 @@ class SessionManager(QObject):
     def count(self) -> int:
         with self._lock:
             return len(self.sessions)
+
+    def has_active_recording(self) -> bool:
+        with self._lock:
+            return any(s.recording for s in self.sessions.values())
 
     def preflight(self, cfg: dict, caps: Optional[dict]) -> tuple[bool, list[str]]:
         issues = run_diagnostics(cfg, caps)
@@ -234,20 +241,26 @@ class SessionManager(QObject):
         self._counter += 1
         sid = f"display_{self._counter}"
         pkg = str(cfg.get("virtual_display_app", "")).strip()
-        if pkg:
-            title = f"Scrcpy - {pkg.split('.')[-1].capitalize()} (#{self._counter})"
+        custom_wt = str(cfg.get("window_title", "")).strip()
+        if custom_wt and custom_wt != "Scrcpy Mirror":
+            title = custom_wt if self.count() == 0 else f"{custom_wt} (#{self._counter})"
+        elif pkg:
+            app_lbl = clean_app_name(pkg) or pkg.split(".")[-1].capitalize()
+            title = f"Scrcpy - {app_lbl} (#{self._counter})"
         elif cfg.get("virtual_display"):
             title = f"Scrcpy - Pantalla Virtual #{self._counter}"
         else:
             title = f"Scrcpy Mirror #{self._counter}"
         cfg = dict(cfg, window_title=title)
+        from .widgets import format_command_cli
         args = [exe] + build_scrcpy_args(cfg, is_windows=mgr.IS_WINDOWS, scrcpy_version=mgr.get_installed_version())
+        cmd_str = format_command_cli(args, is_windows=mgr.IS_WINDOWS)
         try:
             hist.record_session(device=cfg.get("device", ""), preset=cfg.get("active_mode", ""),
-                                args=args[1:], config=cfg, command=" ".join(args), success=True)
+                                args=args[1:], config=cfg, command=cmd_str, success=True)
         except Exception:
             pass
-        self.log.emit(f"▶ [{title}] {' '.join(args)}")
+        self.log.emit(f"▶ [{title}] {cmd_str}")
         threading.Thread(target=self._run, args=(sid, title, args, exe, cfg, pkg), daemon=True).start()
         return True
 
@@ -268,7 +281,8 @@ class SessionManager(QObject):
             with self._lock:
                 self.sessions[sid] = Session(sid, title, proc, cfg.get("active_mode", ""),
                                              time.strftime("%H:%M:%S"), pkg,
-                                             bool(cfg.get("virtual_display")))
+                                             bool(cfg.get("virtual_display")),
+                                             bool(record_path))
             self.changed.emit()
             self.started.emit(title)
             for line in iter(proc.stdout.readline, ""):
@@ -302,11 +316,11 @@ class SessionManager(QObject):
                 self.sessions.pop(sid, None)
             self.changed.emit()
 
-    def stop(self, sid: str) -> None:
+    def stop(self, sid: str, blocking: bool = False) -> Optional[threading.Thread]:
         with self._lock:
             s = self.sessions.get(sid)
         if not s:
-            return
+            return None
         proc = s.proc
 
         def graceful_kill():
@@ -357,13 +371,26 @@ class SessionManager(QObject):
                     proc.kill()
             except Exception as exc:
                 self.log.emit(f"⚠️ Error al detener {s.title}: {exc}")
-        threading.Thread(target=graceful_kill, daemon=True).start()
 
-    def stop_all(self) -> None:
+        t = threading.Thread(target=graceful_kill, daemon=False, name=f"Stop-{sid}")
+        t.start()
+        if blocking:
+            t.join(timeout=5.5)
+        return t
+
+    def stop_all(self, blocking: bool = False) -> None:
         with self._lock:
             ids = list(self.sessions)
+        threads = []
         for sid in ids:
-            self.stop(sid)
+            t = self.stop(sid, blocking=False)
+            if t is not None:
+                threads.append(t)
+        if blocking:
+            deadline = time.monotonic() + 5.5
+            for t in threads:
+                rem = max(0.1, deadline - time.monotonic())
+                t.join(timeout=rem)
 
 
 def restart_adb_server(callback: Optional[Callable[[bool, str], None]] = None) -> None:
@@ -373,9 +400,14 @@ def restart_adb_server(callback: Optional[Callable[[bool, str], None]] = None) -
 
     def done(res):
         if callback:
-            ok, msg = res
-            callback(ok, msg)
+            if isinstance(res, Exception):
+                callback(False, f"Error durante el reinicio de ADB: {res}")
+            elif isinstance(res, tuple) and len(res) == 2:
+                ok, msg = res
+                callback(bool(ok), str(msg))
+            else:
+                callback(False, str(res))
 
-    run_async(work, on_done=done)
+    run_async(work, done)
 
 

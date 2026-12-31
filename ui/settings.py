@@ -15,7 +15,7 @@ from .state import AppState
 from .widgets import card, hline
 from .services import run_async, restart_adb_server
 from .dialogs import AdvancedDialog
-from paths import RECORDINGS_DIR
+from paths import RECORDINGS_DIR, open_in_file_manager
 
 
 class SettingsPage(QWidget):
@@ -214,7 +214,6 @@ class SettingsPage(QWidget):
         if exe:
             self.engine_card.setStyleSheet("")
             self.lbl_scrcpy_path.setText(f"✅ Ruta ejecutable: {exe}\n🔌 Ruta ADB: {adb or 'Detectado en sistema'}")
-            self.lbl_scrcpy_Path_color = C["text2"]
             self.lbl_scrcpy_ver.setText(f"Versión de motor: {ver or 'scrcpy activo'}")
             if self._pending_update_tag:
                 self.btn_install_scrcpy.setText(f"⬇️ Instalar Actualización ({self._pending_update_tag})")
@@ -253,12 +252,11 @@ class SettingsPage(QWidget):
     def _open_scrcpy_folder(self):
         exe = mgr.get_scrcpy_path()
         if exe and os.path.exists(exe):
-            d = os.path.dirname(exe)
-            os.startfile(d) if hasattr(os, "startfile") else None
+            open_in_file_manager(os.path.dirname(exe))
 
     def _open_recordings_folder(self):
         os.makedirs(RECORDINGS_DIR, exist_ok=True)
-        os.startfile(RECORDINGS_DIR) if hasattr(os, "startfile") else None
+        open_in_file_manager(RECORDINGS_DIR)
 
     def _open_advanced_dialog(self):
         dlg = AdvancedDialog(self.state, self)

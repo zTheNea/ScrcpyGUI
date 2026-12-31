@@ -8,17 +8,10 @@ from ui.app_window import AppWindow
 
 
 def main():
-    if "--legacy" in sys.argv:
-        import importlib
-        scrcpy_mod = importlib.import_module("scrcpy_gui")
-        app = scrcpy_mod.ScrcpyGUI()
-        app.mainloop()
-        return
-
     if IS_WINDOWS:
         try:
             import ctypes
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("ScrcpyStudio.v2.0")
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("ScrcpyStudio.v2.1")
         except Exception:
             pass
 

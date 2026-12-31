@@ -1,7 +1,8 @@
-"""Tests for UI/UX improvements: design tokens, categories, error diagnostics."""
+"""Tests for UI/UX design tokens, preset categories, and error diagnostics."""
 import unittest
 from presets import PRESETS, PRESET_CATEGORIES, COLORS
-from scrcpy_gui import ScrcpyGUI
+from ui.theme import C
+from ui.services import diagnose_exit
 
 
 class TestUIUXImprovements(unittest.TestCase):
@@ -15,7 +16,6 @@ class TestUIUXImprovements(unittest.TestCase):
                 all_cat_keys.add(k)
                 self.assertIn(k, PRESETS, f"Category key {k} must exist in PRESETS")
 
-        # Every preset in PRESETS must be categorised
         for preset_key in PRESETS:
             self.assertIn(
                 preset_key,
@@ -24,44 +24,47 @@ class TestUIUXImprovements(unittest.TestCase):
             )
 
     def test_wcag_color_tokens(self):
-        """Ensure all required color tokens exist and are valid hex strings."""
-        required = ["bg", "card", "card_hover", "border", "accent", "text", "text2", "muted", "danger"]
-        for r in required:
+        """Ensure all required color tokens exist and are valid hex strings in both palettes."""
+        required_legacy = ["bg", "card", "card_hover", "border", "accent", "text", "text2", "muted", "danger"]
+        for r in required_legacy:
             self.assertIn(r, COLORS)
             self.assertTrue(COLORS[r].startswith("#"), f"{r} must be a hex color")
 
-    def test_diagnose_exit_reason(self):
-        """Verify human-friendly UX error diagnosis."""
-        # Create a dummy instance without rendering Tk window if possible, or instantiate method unbound
-        diagnose = ScrcpyGUI._diagnose_exit_reason
+        required_studio = ["bg", "surface", "elevated", "hover", "border", "cyan", "indigo", "text", "text2", "muted", "danger", "success"]
+        for r in required_studio:
+            self.assertIn(r, C)
+            self.assertTrue(C[r].startswith("#"), f"Studio token {r} must be a hex color")
 
+    def test_diagnose_exit_reason_and_no_wifi_ip_false_positive(self):
+        """Verify human-friendly UX error diagnosis without false positives on mere IP mentions."""
         # 1. Stay awake error
-        lines1 = ["scrcpy 5.0", "ERROR: Cannot request to stay awake if control is disabled"]
-        hint1 = diagnose(None, lines1)
-        self.assertIsNotNone(hint1)
-        self.assertIn("despierto", hint1.lower())
+        d1 = diagnose_exit(["scrcpy 5.0", "ERROR: Cannot request to stay awake if control is disabled"])
+        self.assertIsNotNone(d1)
+        self.assertIn("despierto", d1.message.lower())
 
         # 2. Show touches error
-        lines2 = ["ERROR: Cannot request to show touches if control is disabled"]
-        hint2 = diagnose(None, lines2)
-        self.assertIsNotNone(hint2)
-        self.assertIn("toques", hint2.lower())
+        d2 = diagnose_exit(["ERROR: Cannot request to show touches if control is disabled"])
+        self.assertIsNotNone(d2)
+        self.assertIn("toques", d2.message.lower())
 
         # 3. Server missing error
-        lines3 = ["ERROR: 'scrcpy-server' does not exist"]
-        hint3 = diagnose(None, lines3)
-        self.assertIsNotNone(hint3)
-        self.assertIn("scrcpy-server", hint3.lower())
+        d3 = diagnose_exit(["ERROR: 'scrcpy-server' does not exist"])
+        self.assertIsNotNone(d3)
+        self.assertIn("scrcpy-server", d3.message.lower())
 
         # 4. Unauthorized
-        lines4 = ["adb: device unauthorized. Please check the confirmation dialog."]
-        hint4 = diagnose(None, lines4)
-        self.assertIsNotNone(hint4)
-        self.assertIn("autorizado", hint4.lower())
+        d4 = diagnose_exit(["adb: device unauthorized. Please check the confirmation dialog."])
+        self.assertIsNotNone(d4)
+        self.assertIn("autorizado", d4.message.lower())
 
-        # 5. Normal output with no recognized error
-        lines5 = ["scrcpy finished normally"]
-        self.assertIsNone(diagnose(None, lines5))
+        # 5. Unrelated log mentioning a private IP should NOT trigger generic Wi-Fi crash diagnosis
+        d5 = diagnose_exit(["INFO: Connected to 192.168.1.50:5555", "scrcpy finished normally"])
+        self.assertIsNone(d5)
+
+        # 6. Genuine network failure over TCP/IP SHOULD trigger Wi-Fi diagnosis
+        d6 = diagnose_exit(["adb: error: protocol fault (couldn't read status) on 192.168.1.50:5555"])
+        self.assertIsNotNone(d6)
+        self.assertIn("wi-fi", d6.message.lower())
 
 
 if __name__ == "__main__":

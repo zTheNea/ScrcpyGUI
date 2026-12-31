@@ -17,12 +17,28 @@ from .widgets import card, hline
 from .dialogs import PromptDialog
 
 GOAL_INFO = {
+    "balanced": ("🚀", "Espejo Rápido", C["emerald"]),
+    "mirror": ("📱", "Espejo Rápido", C["emerald"]),
     "gaming": ("🎮", "Gaming 120 FPS", C["cyan"]),
+    "gaming_competitive": ("🕹️", "Competitivo", C["purple"]),
     "desktop": ("🖥️", "Escritorio / DeX", C["indigo"]),
-    "camera": ("📷", "Cámara / Webcam", C["amber"]),
-    "record": ("⏺️", "Grabación", C["red"]),
+    "virtual": ("📱", "App en Ventana", C["purple"]),
+    "virtual_app": ("🪟", "App en Ventana", C["purple"]),
     "app": ("🪟", "App en Ventana", C["purple"]),
-    "mirror": ("📱", "Espejo", C["emerald"]),
+    "camera": ("📷", "Cámara Web", C["amber"]),
+    "camera_doc": ("📷", "Cámara Documento", C["amber"]),
+    "record": ("🔴", "Grabación HD", C["red"]),
+    "headless_record": ("🎥", "Grabación Headless", C["red"]),
+    "video": ("💎", "Cine 2K (H.265)", C["cyan"]),
+    "streamer": ("🎙️", "Stream / OBS", C["purple"]),
+    "otg": ("🔌", "OTG Puro", C["red"]),
+    "otg_audio": ("🎵", "OTG + Audio", C["amber"]),
+    "multimonitor": ("🖥️", "Multi-Monitor", C["cyan"]),
+    "mirror_readonly": ("👁️", "Solo Lectura", C["textMuted"]),
+    "compatible": ("🔋", "Modo Compatible", C["emerald"]),
+    "present": ("👔", "Presentación", C["amber"]),
+    "vp9": ("⚡", "Ultra VP9", C["cyan"]),
+    "vp8": ("⚡", "Ultra VP8", C["emerald"]),
 }
 
 
@@ -269,6 +285,16 @@ class ProfilesPage(QWidget):
         if dlg.exec():
             name = dlg.get_value()
             if name:
+                if name in cfg.list_profiles():
+                    reply = QMessageBox.question(
+                        self,
+                        "Sobrescribir Perfil",
+                        f"Ya existe un perfil llamado '{name}'.\n¿Deseas reemplazarlo con la configuración actual?",
+                        QMessageBox.Yes | QMessageBox.No,
+                        QMessageBox.No,
+                    )
+                    if reply != QMessageBox.Yes:
+                        return
                 cfg.save_profile(self.state, name)
                 self.refresh()
                 main_win = self.window()
@@ -323,6 +349,16 @@ class ProfilesPage(QWidget):
                 prof_name = dlg.get_value()
                 if prof_name:
                     profiles = cfg._read_profiles()
+                    if prof_name in profiles:
+                        reply = QMessageBox.question(
+                            self,
+                            "Sobrescribir Perfil",
+                            f"Ya existe un perfil llamado '{prof_name}'.\n¿Deseas sobrescribirlo con el archivo importado?",
+                            QMessageBox.Yes | QMessageBox.No,
+                            QMessageBox.No,
+                        )
+                        if reply != QMessageBox.Yes:
+                            return
                     profiles[prof_name] = data
                     cfg._write_profiles(profiles)
                     self.refresh()

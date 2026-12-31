@@ -5,16 +5,13 @@ import json
 import logging
 import os
 import shutil
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from paths import (
     APP_DIR, CONFIG_FILE, PROFILES_FILE,
     LEGACY_CONFIG, LEGACY_PROFILES, ensure_app_dir,
     atomic_write_json, safe_read_json,
 )
-
-if TYPE_CHECKING:  # avoid circular import at runtime
-    from scrcpy_gui import ScrcpyGUI
 
 logger = logging.getLogger(__name__)
 
@@ -93,41 +90,83 @@ def save_config(gui: Any) -> None:
         logger.error("Error saving config: %s", e)
 
 
+def _apply_config_dict(gui: Any, data: dict[str, Any]) -> str:
+    """Apply a raw config dictionary onto a GUI/AppState object and return saved mode."""
+    saved_mode = str(data.get("_active_mode", data.get("_goal", "")) or "")
+    for key, value in data.items():
+        if key.startswith("_"):
+            continue
+        var = getattr(gui, f"v_{key}", None)
+        if var is not None:
+            try:
+                var.set(value)
+            except Exception:
+                pass
+    if saved_mode:
+        if hasattr(gui, "active_mode") and hasattr(gui.active_mode, "set"):
+            try:
+                gui.active_mode.set(saved_mode)
+            except Exception:
+                pass
+        if hasattr(gui, "goal"):
+            try:
+                gui.goal = saved_mode
+            except Exception:
+                pass
+    return saved_mode
+
+
 def load_config(gui: Any) -> tuple[bool, str]:
-    """Load config from config.json and apply to GUI variables.
+    """Load config from config.json (falling back to .bak if corrupt) and apply to GUI variables.
 
     Returns
     -------
     tuple[bool, str]
         ``(success, active_mode)``
     """
-    if not os.path.isfile(CONFIG_FILE):
+    bak_file = CONFIG_FILE + ".bak"
+    if not os.path.isfile(CONFIG_FILE) and not os.path.isfile(bak_file):
         return (False, "")
-    try:
-        with open(CONFIG_FILE, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        saved_mode = data.pop("_active_mode", "")
-        for key, value in data.items():
-            var = getattr(gui, f"v_{key}", None)
-            if var is not None:
+
+    if os.path.isfile(CONFIG_FILE):
+        try:
+            with open(CONFIG_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if not isinstance(data, dict):
+                raise ValueError("config.json root must be an object")
+            return (True, _apply_config_dict(gui, data))
+        except Exception as e:
+            logger.error("Error loading config (%s): %s", CONFIG_FILE, e)
+            # Recover from valid .bak without overwriting it with the corrupt file
+            if os.path.isfile(bak_file):
                 try:
-                    var.set(value)
+                    with open(bak_file, "r", encoding="utf-8") as bf:
+                        bak_data = json.load(bf)
+                    if isinstance(bak_data, dict):
+                        try:
+                            shutil.copy2(CONFIG_FILE, CONFIG_FILE + ".corrupt")
+                        except Exception:
+                            pass
+                        logger.warning("Recovered configuration from backup: %s", bak_file)
+                        return (True, _apply_config_dict(gui, bak_data))
                 except Exception:
                     pass
-        if hasattr(gui, "goal") and saved_mode:
-            try:
-                gui.goal = saved_mode
-            except Exception:
-                pass
-        return (True, saved_mode)
+            else:
+                try:
+                    shutil.copy2(CONFIG_FILE, bak_file)
+                except Exception:
+                    pass
+            return (False, "")
+
+    # Primary missing, recover from .bak if present
+    try:
+        with open(bak_file, "r", encoding="utf-8") as bf:
+            bak_data = json.load(bf)
+        if isinstance(bak_data, dict):
+            return (True, _apply_config_dict(gui, bak_data))
     except Exception as e:
-        # Backup the corrupt file for debugging
-        try:
-            shutil.copy2(CONFIG_FILE, CONFIG_FILE + ".bak")
-        except Exception:
-            pass
-        logger.error("Error loading config: %s", e)
-        return (False, "")
+        logger.error("Error loading backup config: %s", e)
+    return (False, "")
 
 
 def _read_profiles() -> dict[str, dict[str, Any]]:
@@ -189,20 +228,9 @@ def load_profile(gui: Any, name: str) -> bool:
     if name not in profiles:
         return False
     data = profiles[name]
-    for key, value in data.items():
-        var = getattr(gui, f"v_{key}", None)
-        if var is not None:
-            try:
-                var.set(value)
-            except Exception:
-                pass
-
-    if "_goal" in data and hasattr(gui, "goal"):
-        try:
-            gui.goal = data["_goal"]
-        except Exception:
-            pass
-
+    if not isinstance(data, dict):
+        return False
+    _apply_config_dict(gui, data)
     return True
 
 

@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 import subprocess
+import threading
 import time
 from dataclasses import dataclass
 from typing import Any, Optional
@@ -108,24 +109,85 @@ class InstalledApp:
 
 # Common friendly names dictionary for instant offline resolution
 COMMON_APPS: dict[str, str] = {
+    # Browsers
     "com.brave.browser": "Brave Browser",
     "com.android.chrome": "Google Chrome",
     "org.mozilla.firefox": "Firefox",
-    "com.google.android.youtube": "YouTube",
+    "com.microsoft.emmx": "Microsoft Edge",
+    "com.opera.browser": "Opera",
+    "com.opera.mini.native": "Opera Mini",
+    "com.duckduckgo.mobile.android": "DuckDuckGo",
+    "org.lineageos.jelly": "Navegador Jelly",
+    # Messaging & Social
     "com.whatsapp": "WhatsApp",
+    "com.whatsapp.w4b": "WhatsApp Business",
     "org.telegram.messenger": "Telegram",
+    "org.thunderdog.challegram": "Telegram X",
+    "com.discord": "Discord",
     "com.instagram.android": "Instagram",
+    "com.facebook.katana": "Facebook",
+    "com.facebook.orca": "Messenger",
+    "com.facebook.lite": "Facebook Lite",
+    "com.zhiliaoapp.musically": "TikTok",
+    "com.twitter.android": "X (Twitter)",
+    "com.snapchat.android": "Snapchat",
+    "com.reddit.frontpage": "Reddit",
+    "com.pinterest": "Pinterest",
+    "com.linkedin.android": "LinkedIn",
+    "com.slack": "Slack",
+    "com.skype.raider": "Skype",
+    "com.viber.voip": "Viber",
+    # Multimedia & Streaming
+    "com.google.android.youtube": "YouTube",
+    "com.google.android.apps.youtube.music": "YouTube Music",
     "com.spotify.music": "Spotify",
     "com.netflix.mediaclient": "Netflix",
-    "com.facebook.katana": "Facebook",
+    "com.amazon.avod.thirdpartyclient": "Prime Video",
+    "com.disney.disneyplus": "Disney+",
+    "com.max.main": "Max",
+    "tv.twitch.android.app": "Twitch",
+    "org.videolan.vlc": "VLC",
+    "com.crunchyroll.crunchyrollapp": "Crunchyroll",
+    # Google Ecosystem
     "com.google.android.apps.maps": "Google Maps",
     "com.google.android.gm": "Gmail",
     "com.google.android.apps.photos": "Google Fotos",
+    "com.google.android.apps.docs": "Google Drive",
+    "com.google.android.keep": "Google Keep",
+    "com.google.android.calendar": "Google Calendar",
+    "com.google.android.deskclock": "Reloj (Google)",
+    "com.google.android.calculator": "Calculadora (Google)",
+    "com.google.android.googlequicksearchbox": "Google",
+    "com.google.android.apps.translate": "Traductor de Google",
+    # Productivity & Office
+    "com.microsoft.office.word": "Microsoft Word",
+    "com.microsoft.office.excel": "Microsoft Excel",
+    "com.microsoft.office.powerpoint": "PowerPoint",
+    "com.microsoft.office.officehubrow": "Microsoft 365 (Office)",
+    "com.adobe.reader": "Adobe Acrobat Reader",
+    "notion.id": "Notion",
+    # System & Hardware Tools
+    "com.android.vending": "Google Play Store",
     "com.android.settings": "Ajustes del Sistema",
     "com.android.camera": "Cámara",
+    "com.android.camera2": "Cámara",
+    "org.lineageos.aperture": "Cámara (Aperture)",
     "com.android.gallery3d": "Galería",
+    "com.android.documentsui": "Archivos / Descargas",
     "com.android.calculator2": "Calculadora",
+    "com.android.deskclock": "Reloj y Alarma",
+    "com.android.dialer": "Teléfono",
+    "com.android.contacts": "Contactos",
+    "com.android.messaging": "Mensajes SMS",
+    "com.android.fmradio": "Radio FM",
     "flar2.devcheck": "DevCheck Hardware",
+    "io.chaldeaprjkt.gamespace": "Game Space",
+    "org.lineageos.eleven": "Reproductor de Música",
+    "org.lineageos.etar": "Calendario (Etar)",
+    "org.lineageos.recorder": "Grabadora de Voz",
+    "org.lineageos.audiofx": "AudioFX",
+    "org.omnirom.logcat": "MatLog / Logcat",
+    "com.google.ar.core": "Google Play Services for AR",
 }
 
 
@@ -135,33 +197,40 @@ def clean_app_name(package: str) -> str:
         return ""
     if package in COMMON_APPS:
         return COMMON_APPS[package]
-    parts = package.split(".")
-    base = parts[-1].capitalize() if parts else package
-    base = re.sub(r"([a-z])([A-Z])", r"\1 \2", base)
-    base = base.replace("_", " ").replace("-", " ")
-    return base.strip()
+    parts = [p for p in package.split(".") if p]
+    ignore = {"com", "org", "net", "io", "android", "app", "google", "apps", "mobile"}
+    meaningful = [p for p in parts if p.lower() not in ignore]
+    if meaningful:
+        raw = " ".join(m.capitalize() for m in meaningful[-2:])
+    else:
+        raw = parts[-1].capitalize() if parts else package
+    raw = re.sub(r"([a-z])([A-Z])", r"\1 \2", raw)
+    raw = raw.replace("_", " ").replace("-", " ")
+    return raw.strip()
 
 
 class ADBGateway:
     """Thread-safe, caching gateway for all ADB device interactions."""
 
     def __init__(self):
+        self._lock = threading.RLock()
         self._cache: dict[str, dict[str, Any]] = {}
         self._apps_cache: dict[str, list[InstalledApp]] = {}
         self._last_unauthorized_count: int = 0
 
     def clear_cache(self, serial: Optional[str] = None) -> None:
         """Clear hardware properties and apps cache."""
-        if serial:
-            clean = serial.split(" (")[0].strip()
-            self._cache.pop(clean, None)
-            self._cache.pop(serial, None)
-            for k in list(self._apps_cache.keys()):
-                if k.startswith(clean) or k.startswith(serial):
-                    self._apps_cache.pop(k, None)
-        else:
-            self._cache.clear()
-            self._apps_cache.clear()
+        with self._lock:
+            if serial:
+                clean = serial.split(" (")[0].strip()
+                self._cache.pop(clean, None)
+                self._cache.pop(serial, None)
+                for k in list(self._apps_cache.keys()):
+                    if k.startswith(clean) or k.startswith(serial):
+                        self._apps_cache.pop(k, None)
+            else:
+                self._cache.clear()
+                self._apps_cache.clear()
 
     @staticmethod
     def get_subprocess_kwargs() -> dict[str, Any]:
@@ -185,7 +254,8 @@ class ADBGateway:
         return self.get_adb_path() is not None
 
     def get_unauthorized_count(self) -> int:
-        return self._last_unauthorized_count
+        with self._lock:
+            return self._last_unauthorized_count
 
     def run_cmd(self, args: list[str], timeout: int = 8) -> subprocess.CompletedProcess[str]:
         """Execute an adb command safely with standard timeouts and hidden window."""
@@ -202,38 +272,65 @@ class ADBGateway:
     # ── Device discovery & hardware properties ──────────────────────
     def get_device_properties(self, serial: str) -> dict[str, Any]:
         """Fetch and cache static hardware props (brand, model, sdk, android_version)."""
-        if serial in self._cache:
-            return self._cache[serial]
+        with self._lock:
+            if serial in self._cache:
+                return dict(self._cache[serial])
 
-        info: dict[str, Any] = {"brand": "", "model": "", "sdk": 0, "android_version": ""}
+        info: dict[str, Any] = {"brand": "", "model": "", "sdk": 0, "android_version": "", "soc": ""}
         try:
             res = self.run_cmd(["-s", serial, "shell", "getprop"], timeout=4)
             if res.returncode == 0 and res.stdout:
+                marketname = ""
+                manufacturer = ""
+                board_platform = ""
                 for line in res.stdout.splitlines():
                     if "[ro.product.brand]" in line:
                         m = re.search(r"\[ro\.product\.brand\]:\s*\[(.*?)\]", line)
                         if m:
-                            info["brand"] = m.group(1).capitalize()
+                            info["brand"] = m.group(1).strip().capitalize()
+                    elif "[ro.product.manufacturer]" in line:
+                        m = re.search(r"\[ro\.product\.manufacturer\]:\s*\[(.*?)\]", line)
+                        if m:
+                            manufacturer = m.group(1).strip().capitalize()
                     elif "[ro.product.model]" in line:
                         m = re.search(r"\[ro\.product\.model\]:\s*\[(.*?)\]", line)
                         if m:
-                            info["model"] = m.group(1)
+                            info["model"] = m.group(1).strip()
+                    elif "[ro.product.marketname]" in line:
+                        m = re.search(r"\[ro\.product\.marketname\]:\s*\[(.*?)\]", line)
+                        if m:
+                            marketname = m.group(1).strip()
                     elif "[ro.build.version.release]" in line:
                         m = re.search(r"\[ro\.build\.version\.release\]:\s*\[(.*?)\]", line)
                         if m:
-                            info["android_version"] = m.group(1)
+                            info["android_version"] = m.group(1).strip()
                     elif "[ro.build.version.sdk]" in line:
                         m = re.search(r"\[ro\.build\.version\.sdk\]:\s*\[(.*?)\]", line)
                         if m:
                             try:
-                                info["sdk"] = int(m.group(1))
+                                info["sdk"] = int(m.group(1).strip())
                             except ValueError:
                                 pass
+                    elif "[ro.soc.model]" in line:
+                        m = re.search(r"\[ro\.soc\.model\]:\s*\[(.*?)\]", line)
+                        if m:
+                            info["soc"] = m.group(1).strip()
+                    elif "[ro.board.platform]" in line:
+                        m = re.search(r"\[ro\.board\.platform\]:\s*\[(.*?)\]", line)
+                        if m:
+                            board_platform = m.group(1).strip()
+                if not info["brand"] and manufacturer:
+                    info["brand"] = manufacturer
+                if not info["model"] and marketname:
+                    info["model"] = marketname
+                if not info["soc"] and board_platform:
+                    info["soc"] = board_platform
         except Exception as e:
             logger.debug("Error reading properties for %s: %s", serial, e)
 
         if info["model"] or info["brand"]:
-            self._cache[serial] = info
+            with self._lock:
+                self._cache[serial] = dict(info)
         return info
 
     def get_device_model(self, serial: str) -> str:
@@ -249,11 +346,13 @@ class ADBGateway:
 
     def list_devices(self) -> list[DeviceRecord]:
         """List all connected ADB devices with model name and connection type."""
-        self._last_unauthorized_count = 0
+        unauthorized = 0
         devices: list[DeviceRecord] = []
         try:
             res = self.run_cmd(["devices", "-l"], timeout=5)
             if res.returncode != 0 or not res.stdout:
+                with self._lock:
+                    self._last_unauthorized_count = 0
                 return []
 
             lines = res.stdout.strip().splitlines()[1:]
@@ -262,7 +361,7 @@ class ADBGateway:
                 if not line_str:
                     continue
                 if "unauthorized" in line_str:
-                    self._last_unauthorized_count += 1
+                    unauthorized += 1
                     continue
                 if "offline" in line_str:
                     continue
@@ -292,6 +391,8 @@ class ADBGateway:
         except Exception as e:
             logger.error("Error listing ADB devices: %s", e)
 
+        with self._lock:
+            self._last_unauthorized_count = unauthorized
         return devices
 
     devices = list_devices
@@ -442,8 +543,9 @@ class ADBGateway:
         """List third-party and launchable packages with friendly names, cached per device."""
         clean_serial = serial.split(" (")[0].strip()
         cache_key = f"{clean_serial}:{third_party_only}"
-        if not force_refresh and cache_key in self._apps_cache:
-            return list(self._apps_cache[cache_key])
+        with self._lock:
+            if not force_refresh and cache_key in self._apps_cache:
+                return list(self._apps_cache[cache_key])
 
         discovered: set[str] = set()
         cmd = ["-s", clean_serial, "shell", "pm", "list", "packages"]
@@ -475,40 +577,13 @@ class ADBGateway:
             apps.append(InstalledApp(friendly_name=clean_app_name(pkg), package=pkg))
 
         sorted_apps = sorted(apps, key=lambda a: a.friendly_name.lower())
-        self._apps_cache[cache_key] = sorted_apps
+        with self._lock:
+            self._apps_cache[cache_key] = list(sorted_apps)
         return sorted_apps
 
     def get_installed_apps(self, serial: str, third_party_only: bool = True, force_refresh: bool = False) -> list[InstalledApp]:
         """Convenience alias for list_installed_apps."""
         return self.list_installed_apps(serial, third_party_only=third_party_only, force_refresh=force_refresh)
-
-        # Strategy 1: third-party (-3)
-        res = self.run_cmd(["-s", clean_serial, "shell", "pm", "list", "packages", "-3"], timeout=4)
-        if res.returncode == 0 and res.stdout:
-            for line in res.stdout.splitlines():
-                pkg = line.replace("package:", "").strip()
-                if pkg and "." in pkg:
-                    discovered.add(pkg)
-
-        # Strategy 2: launcher apps if strategy 1 yielded very few
-        if len(discovered) < 2:
-            res = self.run_cmd(
-                ["-s", clean_serial, "shell", "cmd", "package", "query-intent-activities",
-                 "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER"],
-                timeout=4
-            )
-            if res.returncode == 0 and res.stdout:
-                for line in res.stdout.splitlines():
-                    if "packageName=" in line:
-                        pkg = line.split("packageName=")[-1].split()[0].strip()
-                        if pkg and "." in pkg:
-                            discovered.add(pkg)
-
-        apps: list[InstalledApp] = []
-        for pkg in discovered:
-            apps.append(InstalledApp(friendly_name=clean_app_name(pkg), package=pkg))
-
-        return sorted(apps, key=lambda a: a.friendly_name.lower())
 
     # ── Server management ───────────────────────────────────────────
     def restart_server(self) -> tuple[bool, str]:
@@ -517,7 +592,7 @@ class ADBGateway:
             self.run_cmd(["kill-server"], timeout=8)
             res = self.run_cmd(["start-server"], timeout=12)
             if res.returncode == 0:
-                self._cache.clear()
+                self.clear_cache()
                 return True, "Servidor ADB reiniciado correctamente."
             return False, f"Fallo al iniciar servidor ADB (código {res.returncode}): {res.stderr.strip()}"
         except Exception as e:

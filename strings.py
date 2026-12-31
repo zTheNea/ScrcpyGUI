@@ -7,7 +7,7 @@ from __future__ import annotations
 
 STRINGS: dict[str, str] = {
     # App
-    "app_title": "Scrcpy Studio v2.0.0",
+    "app_title": "Scrcpy Studio v2.1.0",
     "system_windows": "Sistema: Windows",
     "system_other": "Sistema: Linux/macOS",
 

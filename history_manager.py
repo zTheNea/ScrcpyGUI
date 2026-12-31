@@ -8,12 +8,14 @@ from __future__ import annotations
 import json
 import logging
 import os
+import shlex
+import subprocess
 import threading
 import uuid
 from datetime import datetime
 from typing import Any
 
-from paths import APP_DIR, ensure_app_dir, atomic_write_json, safe_read_json
+from paths import APP_DIR, IS_WINDOWS, ensure_app_dir, atomic_write_json, safe_read_json
 
 logger = logging.getLogger(__name__)
 
@@ -45,13 +47,15 @@ def record_session(
     success: bool = True,
 ) -> dict[str, Any]:
     """Append a session record to history, trimming to MAX_HISTORY_ENTRIES."""
+    full_args = ["scrcpy"] + [str(a) for a in args]
+    default_cmd = subprocess.list2cmdline(full_args) if IS_WINDOWS else shlex.join(full_args)
     entry: dict[str, Any] = {
         "id": uuid.uuid4().hex[:12],
         "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "device": device or "default",
         "preset": preset or "custom",
         "args": list(args),
-        "command": command or " ".join(["scrcpy"] + list(args)),
+        "command": command or default_cmd,
         "config": dict(config) if config else {},
         "success": bool(success),
     }

@@ -1,6 +1,9 @@
 """Reusable Qt components for Scrcpy Studio."""
 from __future__ import annotations
 
+import html
+import shlex
+import subprocess
 from PySide6.QtCore import (
     Qt, QSize, QRectF, QPropertyAnimation, QEasingCurve, Property, Signal,
     QTimer,
@@ -106,15 +109,36 @@ class Toggle(QAbstractButton):
             p.drawRoundedRect(r.adjusted(1, 1, -1, -1), 11, 11)
 
 
+def format_command_cli(args: list[str], is_windows: bool | None = None) -> str:
+    """Format CLI argument list with platform-appropriate quoting for copy/paste."""
+    if not args:
+        return ""
+    if is_windows is None:
+        from paths import IS_WINDOWS
+        is_windows = IS_WINDOWS
+    if is_windows:
+        return subprocess.list2cmdline([str(a) for a in args])
+    return shlex.join([str(a) for a in args])
+
+
+def _quote_html_val(raw: str) -> str:
+    escaped = html.escape(raw, quote=False)
+    if any(ch.isspace() for ch in raw):
+        return f'&quot;{escaped}&quot;'
+    return escaped
+
+
 def format_command_html(args: list[str]) -> str:
-    """Format scrcpy CLI command into rich syntax-highlighted HTML."""
+    """Format scrcpy CLI command into rich syntax-highlighted, XSS-safe HTML."""
     if not args:
         return ""
     parts = []
     # Binary name in emerald green
-    parts.append(f"<span style='color: #10B981; font-weight: 700;'>{args[0]}</span>")
+    bin_esc = _quote_html_val(str(args[0]))
+    parts.append(f"<span style='color: #10B981; font-weight: 700;'>{bin_esc}</span>")
 
-    for arg in args[1:]:
+    for raw_arg in args[1:]:
+        arg = str(raw_arg)
         if arg.startswith("-"):
             if "=" in arg:
                 flag, val = arg.split("=", 1)
@@ -127,15 +151,19 @@ def format_command_html(args: list[str]) -> str:
                 # Codecs and strings -> Soft cyan
                 else:
                     val_color = "#67E8F9"
+                flag_esc = html.escape(flag, quote=False)
+                val_esc = _quote_html_val(val)
                 parts.append(
-                    f"<span style='color: #38BDF8; font-weight: 600;'>{flag}</span>"
+                    f"<span style='color: #38BDF8; font-weight: 600;'>{flag_esc}</span>"
                     f"<span style='color: #64748B;'>=</span>"
-                    f"<span style='color: {val_color}; font-weight: 500;'>{val}</span>"
+                    f"<span style='color: {val_color}; font-weight: 500;'>{val_esc}</span>"
                 )
             else:
-                parts.append(f"<span style='color: #38BDF8; font-weight: 600;'>{arg}</span>")
+                arg_esc = html.escape(arg, quote=False)
+                parts.append(f"<span style='color: #38BDF8; font-weight: 600;'>{arg_esc}</span>")
         else:
-            parts.append(f"<span style='color: #F8FAFC;'>{arg}</span>")
+            arg_esc = _quote_html_val(arg)
+            parts.append(f"<span style='color: #F8FAFC;'>{arg_esc}</span>")
 
     return " ".join(parts)
 

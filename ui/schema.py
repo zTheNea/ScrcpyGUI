@@ -447,28 +447,10 @@ ALL_SPECS: dict[str, Spec] = {
     s.key: s for _, specs in (MAIN_SECTIONS + ADV_SECTIONS) for s in specs
 }
 
-# ── Goals (replace the 17 old profiles) ─────────────────────────────
-GOALS = [
-    {"id": "mirror", "icon": "📱", "title": "Espejo rápido",
-     "desc": "Ver y controlar tu móvil con el mejor equilibrio.",
-     "preset": "balanced", "over": {}},
-    {"id": "gaming", "icon": "🎮", "title": "Gaming 120 FPS",
-     "desc": "Latencia mínima, mando y ratón nativos.",
-     "preset": "gaming", "over": {}},
-    {"id": "desktop", "icon": "🖥️", "title": "Escritorio / DeX",
-     "desc": "Un monitor virtual tipo PC en tu móvil.",
-     "preset": "desktop", "over": {}},
-    {"id": "app", "icon": "🪟", "title": "App en ventana aparte",
-     "desc": "Abre una app en su propia ventana.",
-     "preset": "virtual_app", "over": {}},
-    {"id": "record", "icon": "⏺️", "title": "Grabar pantalla",
-     "desc": "Graba en alta calidad mientras duplicas.",
-     "preset": "video", "over": {"record": True, "record_file": "{device}_{date}_{time}.mp4"}},
-    {"id": "camera", "icon": "📷", "title": "Cámara del móvil",
-     "desc": "Usa la cámara del móvil como webcam.",
-     "preset": "camera_doc", "over": {}},
+# Specialized presets accessible from the "Más modos" selector on HomePage
+SPECIALIZED_PRESETS: list[str] = [
+    "video", "streamer", "gaming_competitive", "headless_record",
+    "camera_doc", "multimonitor", "mirror_readonly", "compatible",
+    "present", "vp9", "vp8", "otg", "otg_audio",
 ]
-# Variants shown inside the Goals page (old presets, nothing is lost).
-EXTRA_PRESETS = ["gaming_competitive", "streamer", "vp9", "vp8", "compatible",
-                 "present", "multimonitor", "mirror_readonly", "headless_record",
-                 "otg", "otg_audio"]
+EXTRA_PRESETS = SPECIALIZED_PRESETS
