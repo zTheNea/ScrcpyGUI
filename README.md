@@ -10,7 +10,7 @@ Una suite visual profesional, moderna y optimizada para la gestion, control y tr
 ## Novedades de la Version 2.1.0
 
 * **Suite Scrcpy Studio Consolidada (100% PySide6)**:
-  * **Eliminacion del Modo Legado (`CustomTkinter`)**: Arquitectura unificada, ligera y sin dependencias heredadas (`Pillow` / `customtkinter`), reduciendo el tamano del ejecutable portable en casi **19 MB**.
+  * **Eliminacion del Modo Legado (`CustomTkinter`)**: Arquitectura unificada, limpia y sin dependencias heredadas (`Pillow` / `customtkinter`).
   * **Selector de Modos Especializados en Inicio**: Acceso directo a **13 presets adicionales** (Cine 2K H.265, Stream/OBS, OTG Puro, OTG + Audio, Competitivo, Multi-Monitor, Grabacion Headless, Solo Lectura, VP9/VP8).
   * **Navigation Rail** moderno con vistas modulares: **Inicio**, **Dispositivos**, **Perfiles**, **Grabaciones** y **Ajustes**.
   * **Cierre Seguro de Sesiones y Grabaciones**: Confirmacion preventiva y finalizacion controlada para garantizar la integridad del contenedor `.mp4`/`.mkv` al salir.
